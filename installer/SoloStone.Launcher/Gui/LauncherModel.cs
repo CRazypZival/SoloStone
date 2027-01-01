@@ -26,6 +26,7 @@ namespace SoloStone
         BackupResult BackupSaves();                                             // an on-demand copy of the saves, read only
         BackupResult BackupSavesToFile(string path);                            // the portable .zip copy the player picks a place for
         RestoreResult RestoreSavesFromFile(string path);                        // restore from a portable .zip or a profile .xml
+        DiagnosticLogExportResult ExportLogsToFile(string path);                // read-only diagnostic zip bundle
         void SaveUpdatesSetting(bool on);
         string SkippedVersion();                                         // the release the player chose to skip, or null
         void SkipVersion(string version);
@@ -117,6 +118,7 @@ namespace SoloStone
         public bool CanBackupSaves => Idle && Installed;
         public bool HasSaveBackups => Installed && Report.Backups?.Length > 0;
         public bool CanRestoreSaves => CanBackupSaves;
+        public bool CanExportLogs => Phase == LauncherPhase.Ready || Phase == LauncherPhase.NotInstalled;
         public bool CanDeploySteamDeck => Idle && Installed && !UpdateBusy && !UpgradeOpen;
         public bool CanUpgradeClient => Idle && Installed && !UpdateBusy;
         public bool CanDeleteClientBackup => Idle && HasClientBackup && !UpdateBusy;
@@ -259,6 +261,10 @@ namespace SoloStone
         }
         void ClearRollbackBackup() { RollbackBackup = null; RollbackRestoreWarning = null; PendingReturnToStable = false; }
         public void Restored(RestoreResult result) { PendingRestoreContinuation = false; Say(result.Message, false); ClearRollbackBackup(); Settle(); }
+        public void LogsExported(DiagnosticLogExportResult result) {
+            Say(result?.Message ?? "Diagnostic logs exported.", false);
+            if (Phase == LauncherPhase.Working) Phase = Installed ? LauncherPhase.Ready : LauncherPhase.NotInstalled;
+        }
         public void RequireRestart(string message) { PendingRestoreContinuation = false; ClearRollbackBackup(); RestartRequired = true; Phase = LauncherPhase.Ready; Say(message, true); }
         internal void MarkPendingRestoreContinuation() { PendingRestoreContinuation = true; }
         internal void RestoredDuringRecovery() {
@@ -654,6 +660,20 @@ namespace SoloStone
         public void BackupSaves() => RunSaveOperation(ops.BackupSaves, model.SavesBackedUp);
         public void BackupSavesToFile(string path) => RunSaveOperation(() => ops.BackupSavesToFile(path), model.SavesBackedUp);
         public void RestoreSavesFromFile(string path) => RunSaveOperation(() => ops.RestoreSavesFromFile(path), model.Restored);
+        public void ExportLogsToFile(string path) {
+            DiagnosticLogExportResult result = null;
+            string problem = null;
+            try { result = ops.ExportLogsToFile(path); }
+            catch (Exception e) { problem = Messages.Friendly(e); }
+            post(() => {
+                if (result != null) model.LogsExported(result);
+                else {
+                    bool wasInstalled = model.Installed;
+                    model.Failure(problem);
+                    if (!wasInstalled) model.NotInstalled();
+                }
+            });
+        }
 
         void RunSaveOperation<T>(Func<T> operation, Action<T> success) where T : class {
             T result = null;

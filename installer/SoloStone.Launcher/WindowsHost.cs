@@ -69,16 +69,35 @@ namespace SoloStone
             return null;
         }
         // MainModule may be inaccessible for a service. Ask only for image-name access.
-        [DllImport("kernel32.dll")] static extern IntPtr OpenProcess(int rights,bool inherit,int id);
+        [DllImport("kernel32.dll",SetLastError=true)] static extern IntPtr OpenProcess(int rights,bool inherit,int id);
         [DllImport("kernel32.dll",CharSet=CharSet.Unicode)] static extern bool QueryFullProcessImageName(IntPtr process,int flags,System.Text.StringBuilder path,ref int length);
-        static string ImagePath(Process process) {
+        static string ImagePath(Process process) => ImagePath(process,out _);
+        static string ImagePath(Process process,out int openError) {
+            openError=0;
             var handle=OpenProcess(0x1000,false,process.Id); // PROCESS_QUERY_LIMITED_INFORMATION
-            if(handle==IntPtr.Zero) return null;
+            if(handle==IntPtr.Zero) { openError=Marshal.GetLastWin32Error(); return null; }
             try {
                 int length=32768;
                 var path=new System.Text.StringBuilder(length);
                 return QueryFullProcessImageName(handle,0,path,ref length)?path.ToString():null;
             } finally { SandboxIdentity.CloseHandle(handle); }
+        }
+        internal static bool RunningAppLauncher(string appDir) {
+            string expectedExe=Path.Combine(Safety.Canonical(appDir),"SoloStone.exe");
+            int selfId=Process.GetCurrentProcess().Id;
+            foreach(var process in Process.GetProcessesByName("SoloStone")) {
+                using(process) {
+                    if(process.Id==selfId) continue;
+                    string path=ImagePath(process,out int openError);
+                    if(path==null) {
+                        if(openError==87) continue; // ERROR_INVALID_PARAMETER: process exited before OpenProcess
+                        try { if(process.HasExited) continue; } catch(System.ComponentModel.Win32Exception) { } catch(InvalidOperationException) { continue; }
+                        return true;
+                    }
+                    if(Safety.Same(path,expectedExe)) return true;
+                }
+            }
+            return false;
         }
         internal static void RequireIdle(string root=null,bool maintenance=false) { foreach(string failure in IdleFailures(root,maintenance)) throw new InvalidOperationException(failure); }
         internal static string[] Executables(InstallRecord record) => Safety.Tree(record.Client)
@@ -238,7 +257,12 @@ namespace SoloStone
                         bool repairRules=false;
                         string stop=LaunchStop.Message(timedOut,exitCode,code=>ExitMessage(code,reports,run,record,isolated,()=>repairRules=true));
                         if(stop==LaunchStop.NoConfirmMessage)
-                            InstallerLog.Write(record.Root,LoaderHygiene.FormatNoConfirmDiagnostics(record.Client,started,record.Payload?.Files?.Keys));
+                            InstallerLog.Write(record.Root,LoaderHygiene.FormatNoConfirmDiagnostics(record.Client,started,record.Payload?.Files?.Keys,Path.Combine(reports,"Unity.log")));
+                        else {
+                            InstallerLog.Write(record.Root,"Launch stopped (timedOut="+timedOut+", exitCode="+(exitCode?.ToString()??"none")+", stage="+StartupStage.Last(reports,run)+"): "+stop);
+                            if(timedOut || exitCode==Health.ExitStartupError)
+                                InstallerLog.Write(record.Root,LoaderHygiene.FormatNoConfirmDiagnostics(record.Client,started,record.Payload?.Files?.Keys,Path.Combine(reports,"Unity.log")));
+                        }
                         stop+=" Last stage: "+StartupStage.Last(reports,run)+".";
                         if(!timedOut && exitCode==0) {
                             string upgradeHint=engine.UnconfirmedUpgradeMessage(reports,run,record.Client,started);

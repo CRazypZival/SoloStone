@@ -82,8 +82,8 @@ namespace SoloStone
                 case "--return-stable": o.ReturnStableBackup=true; break;
                 default: throw new InvalidOperationException("Unknown option: "+args[i]);
             }
-            if(!new[]{"setup","wizard","launch","firewall","uninstall","update","update-file","install-staged","upgrade-client","delete-client-backup","rollback","return-to-stable","restore-backup","backup-saves","check-client","status","settings","check-payload","check-release","finish-swap","finish-undo","finish-return-stable","preflight","preflight-uninstall","recover"}.Contains(o.Command))
-                throw new InvalidOperationException("Commands: wizard, launch, setup, recover, firewall, uninstall, update, update-file, upgrade-client, delete-client-backup, rollback, return-to-stable, restore-backup, backup-saves, check-client, status, settings.");
+            if(!new[]{"setup","wizard","launch","firewall","uninstall","update","update-file","install-staged","upgrade-client","delete-client-backup","rollback","return-to-stable","restore-backup","backup-saves","export-logs","check-client","status","settings","check-payload","check-release","finish-swap","finish-undo","finish-return-stable","preflight","preflight-uninstall","recover"}.Contains(o.Command))
+                throw new InvalidOperationException("Commands: wizard, launch, setup, recover, firewall, uninstall, update, update-file, upgrade-client, delete-client-backup, rollback, return-to-stable, restore-backup, backup-saves, export-logs, check-client, status, settings.");
             if(o.Command=="wizard" && (o.Quiet || o.Json)) throw new InvalidOperationException("The setup wizard is a window. Use setup --quiet --source <folder> from a script.");
             if(o.Source!=null && o.Command!="setup" && o.Command!="check-client" && o.Command!="upgrade-client" && o.Command!="update" && o.Command!="update-file" && o.Command!="finish-swap") throw new InvalidOperationException("--source requires setup, upgrade-client, update, update-file, finish-swap or check-client.");
             if(o.ClientPath!=null && o.Command!="setup") throw new InvalidOperationException("--client is only valid with setup.");
@@ -109,7 +109,7 @@ namespace SoloStone
                 throw new InvalidOperationException("Use firewall --apply, --remove or --dry-run.");
             if(o.AfterHelper && o.Command!="launch") throw new InvalidOperationException("--after-helper requires launch.");
             if(o.NoSetup && o.Command!="check-release") throw new InvalidOperationException("--no-setup requires check-release.");
-            if(o.OutFolder!=null && o.Command!="check-release" && o.Command!="backup-saves") throw new InvalidOperationException("--out requires check-release or backup-saves.");
+            if(o.OutFolder!=null && o.Command!="check-release" && o.Command!="backup-saves" && o.Command!="export-logs") throw new InvalidOperationException("--out requires check-release, backup-saves or export-logs.");
             if(o.Command=="check-release" && (o.OutFolder==null || o.Version==null)) throw new InvalidOperationException("Use check-release --out <build folder> --version <version>.");
             if (o.Sandbox != null) {
                 if (!new[]{"setup","launch","recover","uninstall"}.Contains(o.Command)

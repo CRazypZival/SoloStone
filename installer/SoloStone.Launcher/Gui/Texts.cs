@@ -62,6 +62,9 @@ namespace SoloStone
         public const string PlaytestBadge = "Early playtest";
         public const string BackUpSaves = "Back up saves…";
         public const string RestoreSaves = "Restore saves from file…";
+        public const string ExportLogs = "Export logs…";
+        public const string ExportLogsTitle = "Export diagnostic logs";
+        public static string DefaultLogsFileName() => "SoloStone-logs-" + DateTime.Now.ToString("yyyy-MM-dd-HHmmss", System.Globalization.CultureInfo.InvariantCulture) + ".zip";
         public const string SteamDeck = "Steam Deck…";
         public const string SteamDeckTitle = "Steam Deck Setup & Updates";
         public const string SteamDeckTabSsh = "Over Wi-Fi (Easy Updates)";

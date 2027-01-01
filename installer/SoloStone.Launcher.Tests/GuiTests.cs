@@ -110,6 +110,8 @@ sealed class FakeLauncherOps : ILauncherOps
     public BackupResult BackupSaves() { Calls.Add("BackupSaves"); if (BackupFails != null) throw BackupFails; Report.Backups = new[] { BackupedUp.BackupId }; return BackupedUp; }
     public BackupResult BackupSavesToFile(string path) { Calls.Add("BackupSavesToFile:" + path); if (BackupFails != null) throw BackupFails; return BackupedUp; }
     public RestoreResult RestoreSavesFromFile(string path) { Calls.Add("RestoreSavesFromFile:" + path); if (RestoreFails != null) throw RestoreFails; return new RestoreResult { BackupId = System.IO.Path.GetFileName(path), Message = "Your saves were restored from " + path + "." }; }
+    public Exception ExportLogsFails;
+    public DiagnosticLogExportResult ExportLogsToFile(string path) { Calls.Add("ExportLogsToFile:" + path); if (ExportLogsFails != null) throw ExportLogsFails; return new DiagnosticLogExportResult { ZipPath = path, EntryCount = 5, TotalBytes = 1024, Message = "Diagnostic logs exported to " + path + " (5 files)." }; }
     public void SaveUpdatesSetting(bool on) { Calls.Add("SaveUpdatesSetting:" + on); }
     public string Skipped;
     public string SkippedVersion() { Calls.Add("SkippedVersion"); return Skipped; }
@@ -1082,5 +1084,31 @@ static partial class Program
         Check(new FirewallCancelledException(true).Message == FirewallCancelledException.RemovingText && Source("Program.cs").Contains("e is FirewallCancelledException?6:")
             && iss.Contains("(Code = 6)") && iss.Contains("Permission wasn''t given.") && iss.Contains("may already have been removed") && !iss.Contains("were already removed") && !iss.Contains("unused sibling"), "a refused uninstall prompt keeps its facts straight");
         Check(iss.Contains("Uninstallable=not IsUpgradeMode") && iss.Contains("DestDir: \"{code:GetInstallDir}\"") && iss.Contains("Code = 10") && iss.Contains("install-staged"), "Inno setup supports in-place upgrade mode");
+        Check(iss.Contains("Code = 11") && iss.Contains("SoloStone is open"), "Inno setup refuses in-place upgrade when SoloStone is open");
+        string logsRoot = Path.Combine(Path.GetTempPath(), "solostone-opt-logs");
+        var oLogs = Options.Parse(new[] { "export-logs", "--root", logsRoot, "--out", Path.Combine(logsRoot, "logs.zip") });
+        Check(oLogs.Command == "export-logs" && oLogs.OutFolder == Path.Combine(logsRoot, "logs.zip"), "export-logs parses --out");
+        var expOps = new FakeLauncherOps();
+        var expModel = new LauncherModel();
+        expModel.ApplyReport(Program.Report());
+        expModel.Ready();
+        Check(expModel.CanExportLogs, "CanExportLogs enabled when Ready");
+        var expRunner = new LauncherRunner(expModel, expOps, Inline);
+        expRunner.ExportLogsToFile(@"C:\temp\logs.zip");
+        Check(expOps.Calls.Contains(@"ExportLogsToFile:C:\temp\logs.zip") && !expOps.Calls.Contains("Lease") && expModel.Notice.Contains("exported"), "ExportLogsToFile runs without lease and updates notice");
+        expModel.ApplyReport(new StatusReport { Installed = false });
+        expModel.NotInstalled();
+        Check(expModel.CanExportLogs, "CanExportLogs enabled when NotInstalled");
+        expOps.ExportLogsFails = new IOException("disk full");
+        expModel.Busy("Exporting diagnostic logs…");
+        expRunner.ExportLogsToFile(@"C:\temp\logs.zip");
+        Check(expModel.NoticeIsProblem && expModel.Phase == LauncherPhase.NotInstalled, "ExportLogsToFile failure restores NotInstalled phase");
+        expOps.ExportLogsFails = new ArgumentException("bad path");
+        expModel.Busy("Exporting diagnostic logs…");
+        expRunner.ExportLogsToFile(@"C:\temp\logs.zip");
+        Check(expModel.NoticeIsProblem && expModel.Phase == LauncherPhase.NotInstalled, "ExportLogsToFile unexpected exception also restores NotInstalled phase");
+        Check(launcherSource.Contains("string chosen = dialog.FileName;\n                    model.Busy(\"Exporting diagnostic logs…\");")
+            || launcherSource.Contains("string chosen = dialog.FileName;\r\n                    model.Busy(\"Exporting diagnostic logs…\");"),
+            "LauncherForm copies exportLogs dialog.FileName before Background task");
     }
 }

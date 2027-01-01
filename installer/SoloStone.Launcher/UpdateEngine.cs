@@ -802,6 +802,31 @@ namespace SoloStone
             warn?.Invoke(message);
             return stray;
         }
+        internal static string[] ListDirectoryEntries(string path) {
+            try {
+                Safety.NoLinks(path);
+                if(!Directory.Exists(path)) return new string[0];
+                return Directory.GetFileSystemEntries(path).Select(p=>Path.GetFileName(p)+(Directory.Exists(p)?"/":"")).OrderBy(n=>n,StringComparer.OrdinalIgnoreCase).ToArray();
+            }
+            catch(Exception e) when(e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException) { return new string[0]; }
+        }
+        internal static string[] FindRootProxyFiles(string client,IEnumerable<string> expectedPayload) {
+            if(string.IsNullOrEmpty(client) || !Directory.Exists(client)) return new string[0];
+            var expected=expectedPayload==null?null:new HashSet<string>(expectedPayload.Select(Normalize),StringComparer.OrdinalIgnoreCase);
+            var proxyFound=new List<string>();
+            foreach(string name in RootProxyFiles) {
+                if(name==".doorstop_version" && (expected==null || expected.Contains(name))) continue;
+                if(expected!=null && expected.Contains(name)) continue;
+                string path=Path.Combine(client,name);
+                try {
+                    Safety.NoLinks(path);
+                    if(File.Exists(path) || Directory.Exists(path)) proxyFound.Add(name);
+                }
+                catch(InvalidOperationException) { proxyFound.Add(name+" (link)"); }
+                catch(Exception e) when(e is IOException || e is UnauthorizedAccessException) { }
+            }
+            return proxyFound.ToArray();
+        }
         static string ListDir(string path) {
             try {
                 Safety.NoLinks(path);
@@ -812,13 +837,14 @@ namespace SoloStone
             }
             catch(Exception e) when(e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException) { return "(unreadable: "+e.GetType().Name+")"; }
         }
-        static string ReadLogSnippet(string logPath,DateTime startedUtc) {
+        static string ReadLogSnippet(string logPath,DateTime startedUtc,string label="LogOutput.log",int maxTailLines=MaxLogTailLines,int maxChars=MaxLogChars) {
             try {
                 Safety.NoLinks(logPath);
-                if(!File.Exists(logPath)) return "LogOutput.log=missing";
+                if(!File.Exists(logPath)) return label+"=missing";
+                ConfigRepair.RequireSingleLink(logPath);
                 var info=new FileInfo(logPath);
                 bool fresh=info.LastWriteTimeUtc>=startedUtc;
-                string header="LogOutput.log="+(fresh?"fresh":"stale")+" (mtime="+info.LastWriteTimeUtc.ToString("u")+", bytes="+info.Length+")";
+                string header=label+"="+(fresh?"fresh":"stale")+" (mtime="+info.LastWriteTimeUtc.ToString("u")+", bytes="+info.Length+")";
                 string text;
                 using(var stream=new FileStream(logPath,FileMode.Open,FileAccess.Read,FileShare.ReadWrite|FileShare.Delete)) {
                     long start=Math.Max(0,stream.Length-MaxLogReadBytes);
@@ -836,34 +862,23 @@ namespace SoloStone
                 if(lines.Length==0) return header;
                 var errorAll=lines.Where(l=>l.IndexOf("error",StringComparison.OrdinalIgnoreCase)>=0 || l.IndexOf("fatal",StringComparison.OrdinalIgnoreCase)>=0 || l.IndexOf("exception",StringComparison.OrdinalIgnoreCase)>=0).ToArray();
                 var errors=errorAll.Skip(Math.Max(0,errorAll.Length-MaxLogErrorLines)).ToArray();
-                var tail=lines.Skip(Math.Max(0,lines.Length-MaxLogTailLines)).ToArray();
+                var tail=lines.Skip(Math.Max(0,lines.Length-maxTailLines)).ToArray();
                 var snippet=new List<string>();
                 if(errors.Length>0) snippet.Add("errors=["+string.Join(" | ",errors)+"]");
                 snippet.Add("tail=["+string.Join(" | ",tail)+"]");
                 string joined=string.Join(" ",snippet);
-                if(joined.Length>MaxLogChars) joined=joined.Substring(0,MaxLogChars)+"…";
+                if(joined.Length>maxChars) joined=joined.Substring(0,maxChars)+"…";
                 return header+" "+joined;
             }
-            catch(Exception e) when(e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException) { return "LogOutput.log=unreadable("+e.GetType().Name+")"; }
+            catch(Exception e) when(e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException) { return label+"=unreadable("+e.GetType().Name+")"; }
         }
-        public static string FormatNoConfirmDiagnostics(string client,DateTime startedUtc,IEnumerable<string> expectedPayload=null) {
+        public static string FormatNoConfirmDiagnostics(string client,DateTime startedUtc,IEnumerable<string> expectedPayload=null,string unityLogPath=null) {
             if(string.IsNullOrEmpty(client)) return "NoConfirm diagnostics: client path missing.";
             bool hasWinhttp=false, hasDoorstopConfig=false;
             try { hasWinhttp=File.Exists(Path.Combine(client,"winhttp.dll")); } catch(Exception e) when(e is IOException || e is UnauthorizedAccessException) { }
             try { hasDoorstopConfig=File.Exists(Path.Combine(client,"doorstop_config.ini")); } catch(Exception e) when(e is IOException || e is UnauthorizedAccessException) { }
             var expected=expectedPayload==null?null:new HashSet<string>(expectedPayload.Select(Normalize),StringComparer.OrdinalIgnoreCase);
-            var proxyFound=new List<string>();
-            foreach(string name in RootProxyFiles) {
-                if(name==".doorstop_version" && (expected==null || expected.Contains(name))) continue;
-                if(expected!=null && expected.Contains(name)) continue;
-                string path=Path.Combine(client,name);
-                try {
-                    Safety.NoLinks(path);
-                    if(File.Exists(path) || Directory.Exists(path)) proxyFound.Add(name);
-                }
-                catch(InvalidOperationException) { proxyFound.Add(name+" (link)"); }
-                catch(Exception e) when(e is IOException || e is UnauthorizedAccessException) { }
-            }
+            var proxyFound=FindRootProxyFiles(client,expectedPayload);
             var parts=new List<string> {
                 "NoConfirm diagnostics:",
                 "winhttp.dll="+(hasWinhttp?"present":"missing"),
@@ -873,8 +888,10 @@ namespace SoloStone
                 "core=["+ListDir(Path.Combine(client,"BepInEx","core"))+"]",
                 "patchers=["+ListDir(Path.Combine(client,"BepInEx","patchers"))+"]",
                 "cache=["+ListDir(Path.Combine(client,"BepInEx","cache"))+"]",
-                "strayRootProxies=["+(proxyFound.Count==0?"none":string.Join(", ",proxyFound))+"]"
+                "strayRootProxies=["+(proxyFound.Length==0?"none":string.Join(", ",proxyFound))+"]"
             };
+            if(!string.IsNullOrEmpty(unityLogPath))
+                parts.Add(ReadLogSnippet(unityLogPath,startedUtc,"Unity.log",15,2000));
             if(expected!=null) {
                 string[] stray=FindStrayFiles(client,expected);
                 if(stray.Length>0) parts.Add("strayLoader=["+string.Join(", ",stray.Take(10))+(stray.Length>10?" (+"+(stray.Length-10)+" more)":"")+"]");

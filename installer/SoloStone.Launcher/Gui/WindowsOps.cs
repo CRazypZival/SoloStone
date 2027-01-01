@@ -123,6 +123,7 @@ namespace SoloStone
         public BackupResult BackupSaves() => Engine().BackupSaves(InstallRecord.Load(root));
         public BackupResult BackupSavesToFile(string path) => Engine().BackupSavesToFile(InstallRecord.Load(root), path);
         public RestoreResult RestoreSavesFromFile(string path) => Engine().RestoreSavesFromFile(path);
+        public DiagnosticLogExportResult ExportLogsToFile(string path) => DiagnosticLogExport.Export(root, path);
         public ISteamDeckOps SteamDeckOps() => new WindowsSteamDeckOps(root, bundle);
         public SaveBackupInfo[] ListSaveBackups() => Engine().ListSaveBackups();
         public void SaveUpdatesSetting(bool on) => Settings.SaveChecks(root, on);

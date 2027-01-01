@@ -53,6 +53,7 @@
     <Compile Include="../SoloStone.Launcher/ReleaseManifest.cs" Link="ReleaseManifest.cs" />
     <Compile Include="../SoloStone.Launcher/UpdateClient.cs" Link="UpdateClient.cs" />
     <Compile Include="../SoloStone.Launcher/UpdateEngine.cs" Link="UpdateEngine.cs" />
+    <Compile Include="../SoloStone.Launcher/DiagnosticLogExport.cs" Link="DiagnosticLogExport.cs" />
     <Compile Include="../SoloStone.Launcher/LaunchGate.cs" Link="LaunchGate.cs" />
     <Compile Include="../SoloStone.Launcher/ClientIdentity.cs" Link="ClientIdentity.cs" />
     <Compile Include="../SoloStone.Launcher/SteamDeckPackage.cs" Link="SteamDeckPackage.cs" />

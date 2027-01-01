@@ -197,5 +197,148 @@ static partial class Program
             "OfflineProbe.Awake calls StartupTiming.Begin inside try block");
         Check(awakeBody.Contains("catch (Exception error) { Fatal(error); }"),
             "OfflineProbe.Awake routes exceptions to Fatal()");
+
+        // 8. FormatNoConfirmDiagnostics includes Unity.log freshness/tail/missing/symlink handling.
+        string unityLog = Path.Combine(root, "reports", "Unity.log");
+        Directory.CreateDirectory(Path.GetDirectoryName(unityLog));
+        File.WriteAllText(unityLog, "Initialize engine version\nDirect3D 11\nCrash or quit line\n");
+        File.SetLastWriteTimeUtc(unityLog, launched.AddSeconds(2));
+        string diagWithUnity = LoaderHygiene.FormatNoConfirmDiagnostics(diagClient, launched, CorePayload, unityLog);
+        Check(diagWithUnity.Contains("Unity.log=fresh") && diagWithUnity.Contains("Crash or quit line"),
+            "NoConfirm diagnostics includes fresh Unity.log tail");
+        File.SetLastWriteTimeUtc(unityLog, launched.AddHours(-2));
+        string diagStaleUnity = LoaderHygiene.FormatNoConfirmDiagnostics(diagClient, launched, CorePayload, unityLog);
+        Check(diagStaleUnity.Contains("Unity.log=stale"),
+            "NoConfirm diagnostics marks stale Unity.log");
+        string diagMissingUnity = LoaderHygiene.FormatNoConfirmDiagnostics(diagClient, launched, CorePayload, Path.Combine(root, "no-such-unity.log"));
+        Check(diagMissingUnity.Contains("Unity.log=missing"),
+            "NoConfirm diagnostics marks missing Unity.log");
+        string unityLink = Path.Combine(root, "linked-unity.log");
+        if (LinkFile(unityLink, unityLog, "NoConfirm diagnostics skips symlinked Unity.log"))
+        {
+            string diagLinkedUnity = LoaderHygiene.FormatNoConfirmDiagnostics(diagClient, launched, CorePayload, unityLink);
+            Check(diagLinkedUnity.Contains("Unity.log=unreadable("),
+                "NoConfirm diagnostics refuses symlinked Unity.log");
+            File.Delete(unityLink);
+        }
+
+        // 9. DiagnosticLogExport: collects expected logs, newest 2 game log folders, truncates, redacts short username safely, excludes saves, works without install.json.
+        string expRoot = Safety.Canonical(Path.Combine(root, "export-root"));
+        string expClient = Safety.Canonical(Path.Combine(root, "export-client"));
+        WriteRel(expRoot, "app/release.json", "{\"schema\":1,\"version\":\"0.9.0\",\"saveSchema\":35,\"sourceRevision\":\"abc123\"}");
+        string usersPrefix = "C:\\" + "Users\\1";
+        // Seed valid install.json referencing expClient (before writing Unity.log/installer.log so we can also verify InstallId + -hs-appcontainer redaction).
+        var expRecord = new InstallRecord {
+            Schema = InstallRecord.CurrentSchema, InstallId = Guid.NewGuid().ToString("N"), Root = expRoot, ClientPath = expClient,
+            Source = Safety.Canonical(Path.Combine(root, "source-hs")), ClientVersion = "37.0.0", ReleaseVersion = "0.9.0",
+            Files = new System.Collections.Generic.Dictionary<string, string> { ["Hearthstone.exe"] = new string('A', 64) },
+            IdentityFiles = new System.Collections.Generic.Dictionary<string, string>(),
+            Payload = new Payload { Schema = 1, DoorstopVersion = "4.5.0", BepInExVersion = "5.4.23.5", SourceRevision = "abc123", Files = new System.Collections.Generic.Dictionary<string, string>() }
+        };
+        WriteRel(expRoot, "reports/installer.log", "2026-12-30 19:13:11Z  Started " + usersPrefix + "\\AppData\\Local\\SoloStone count=198 id=123 PC=LABBOX1 rule=SoloStone-" + expRecord.InstallId + "-out\n");
+        WriteRel(expRoot, "reports/Unity.log", new string('U', 5 * 1024 * 1024) + "\nargs: -hs-appcontainer " + expRecord.InstallId + " END_UNITY_LINE\n");
+        WriteRel(expRoot, "reports/startup-stage.txt", "12345678-1234-1234-1234-1234567890ab\nchecking client bindings\n");
+        WriteRel(expRoot, "reports/client-check.txt", "ok runId=abcdef-1234 -hs-native-ui-run tok999 -hs-profile-relaunch-token rt888\n");
+        WriteRel(expRoot, "saves/profile.xml", "<Secret>do-not-export</Secret>");
+        WriteRel(expClient, "winhttp.dll", "loader");
+        WriteRel(expClient, "doorstop_config.ini", "[General]\nenabled=true\n");
+        WriteRel(expClient, "BepInEx/LogOutput.log", "loaded plugin for " + usersPrefix + "\\Desktop\n");
+        WriteRel(expClient, "BepInEx/config/BepInEx.cfg", "[Logging]\n");
+        WriteRel(expClient, "BepInEx/plugins/SoloStone.Plugin.dll", "binary");
+        WriteRel(expClient, "BepInEx/plugins/LABBOX1_extra.dll", "binary");
+        string oldLogDir = Path.Combine(expClient, "Logs", "Hearthstone_2026_12_01_00_00_00");
+        string midLogDir = Path.Combine(expClient, "Logs", "Hearthstone_2026_12_29_00_00_00");
+        string newLogDir = Path.Combine(expClient, "Logs", "Hearthstone_2026_12_30_00_00_00");
+        string oddLogDir = Path.Combine(expClient, "Logs", "Hearthstone_LABBOX1_custom");
+        WriteRel(oldLogDir, "Hearthstone.log", "old-game-log");
+        WriteRel(midLogDir, "Hearthstone.log", "mid-game-log");
+        WriteRel(newLogDir, "Hearthstone.log", "new-game-log");
+        WriteRel(oddLogDir, "Hearthstone.log", "odd-game-log");
+        Directory.SetLastWriteTimeUtc(oldLogDir, new DateTime(2026, 12, 1, 0, 0, 0, DateTimeKind.Utc));
+        Directory.SetLastWriteTimeUtc(midLogDir, new DateTime(2026, 12, 29, 0, 0, 0, DateTimeKind.Utc));
+        Directory.SetLastWriteTimeUtc(newLogDir, new DateTime(2026, 12, 30, 0, 0, 0, DateTimeKind.Utc));
+        Directory.SetLastWriteTimeUtc(oddLogDir, new DateTime(2026, 12, 31, 0, 0, 0, DateTimeKind.Utc));
+
+        Atomic.Save(Path.Combine(expRoot, "install.json"), expRecord);
+        WriteRel(expClient, InstallRecord.Marker, expRecord.InstallId);
+
+        // Symlinked client-check.txt must be skipped safely.
+        string checkPath = Path.Combine(expRoot, "reports", "client-check.txt");
+        File.Delete(checkPath);
+        string realCheck = Path.Combine(root, "real-check.txt");
+        File.WriteAllText(realCheck, "outside");
+        bool linkedCheck = LinkFile(checkPath, realCheck, "DiagnosticLogExport skips symlinked log");
+
+        string zipOut = Path.Combine(root, "exported-logs.zip");
+        var exported = DiagnosticLogExport.Export(expRoot, zipOut, usersPrefix, usersPrefix + "\\AppData\\Local", "1", "LABBOX1");
+        Check(File.Exists(exported.ZipPath) && exported.EntryCount >= 8, "DiagnosticLogExport creates zip with expected entries");
+        using (var za = System.IO.Compression.ZipFile.OpenRead(exported.ZipPath))
+        {
+            Check(za.GetEntry("summary.json") != null, "export zip includes summary.json");
+            Check(za.GetEntry("saves/profile.xml") == null && za.Entries.All(e => !e.FullName.Contains("profile.xml") && !e.FullName.EndsWith(".dll")),
+                "export zip excludes saves and binaries");
+            Check(za.GetEntry("game/Hearthstone_2026_12_30_00_00_00/Hearthstone.log") != null
+                && za.GetEntry("game/Hearthstone_2026_12_29_00_00_00/Hearthstone.log") != null
+                && za.GetEntry("game/Hearthstone_2026_12_01_00_00_00/Hearthstone.log") == null
+                && za.GetEntry("game/Hearthstone_LABBOX1_custom/Hearthstone.log") == null,
+                "export zip includes only the 2 newest timestamped game log folders");
+            using (var sr = new StreamReader(za.GetEntry("launcher/startup-stage.txt").Open()))
+            {
+                string stTxt = sr.ReadToEnd();
+                Check(stTxt.Contains("<RUN_ID>") && !stTxt.Contains("12345678-1234-1234-1234-1234567890ab"),
+                    "export redacts GUID run ID in startup-stage.txt");
+            }
+            using (var sr = new StreamReader(za.GetEntry("launcher/installer.log").Open()))
+            {
+                string logTxt = sr.ReadToEnd();
+                Check(logTxt.Contains("<LOCALAPPDATA>") && logTxt.Contains("count=198") && logTxt.Contains("id=123") && logTxt.Contains("PC=<MACHINE>") && !logTxt.Contains("LABBOX1") && !logTxt.Contains(expRecord.InstallId) && logTxt.Contains("<INSTALL_ID>"),
+                    "short username redaction preserves numbers while redacting paths, machine name, and installId");
+            }
+            using (var sr = new StreamReader(za.GetEntry("launcher/Unity.log").Open()))
+            {
+                string uTxt = sr.ReadToEnd();
+                Check(uTxt.Contains("truncated to last") && uTxt.Contains("END_UNITY_LINE") && !uTxt.Contains(expRecord.InstallId) && uTxt.Contains("-hs-appcontainer <REDACTED>"),
+                    "oversized Unity.log keeps tail with truncation marker and redacts -hs-appcontainer installId");
+            }
+            using (var sr = new StreamReader(za.GetEntry("summary.json").Open()))
+            {
+                string sTxt = sr.ReadToEnd();
+                Check(!sTxt.Contains(expRecord.InstallId) && !sTxt.Contains("LABBOX1") && sTxt.Contains("<MACHINE>_extra.dll")
+                    && sTxt.Contains("\"protectionMode\":\"WindowsFirewall\"") && sTxt.Contains("Hearthstone_2026_12_30_00_00_00"),
+                    "summary.json omits installId, redacts layout names, and records protectionMode and entries");
+                if (linkedCheck) Check(za.GetEntry("launcher/client-check.txt") == null && sTxt.Contains("skipped_link"),
+                    "export skips symlinked file and records skipped_link status");
+            }
+        }
+
+        // Redaction unit checks: 1-char Windows user path (raw & JSON-escaped), MACHINE\user, -hs-appcontainer, and >=4 char username.
+        string redShort = DiagnosticLogExport.RedactText(usersPrefix + "\\foo C:\\\\Users\\\\1\\\\bar LABBOX1\\1 bar=1 baz=1234", null, null, "1", "LABBOX1");
+        Check(redShort == "C:\\" + "Users\\<USER>\\foo C:\\\\Users\\\\<USER>\\\\bar <MACHINE>\\<USER> bar=1 baz=1234",
+            "RedactText redacts 1-char username in raw/JSON Users paths and MACHINE\\user without corrupting numbers");
+        string redLong = DiagnosticLogExport.RedactText(@"Hello Alice from ALICE on MYPC-01 -hs-native-ui-run abc-123 -hs-profile-relaunch-token tok-99 -hs-appcontainer inst-42 runId=r-77", null, null, "alice", "mypc-01", "inst-42");
+        Check(redLong == "Hello <USER> from <USER> on <MACHINE> -hs-native-ui-run <REDACTED> -hs-profile-relaunch-token <REDACTED> -hs-appcontainer <REDACTED> runId=<REDACTED>",
+            "RedactText redacts long username, machine name, launch tokens, and appcontainer installId");
+
+        // Destination inside saves/app/client (including non-existent subdirectories) is refused.
+        bool refused = false;
+        try { DiagnosticLogExport.Export(expRoot, Path.Combine(expRoot, "saves", "bad.zip")); }
+        catch (InvalidOperationException) { refused = true; }
+        Check(refused, "DiagnosticLogExport refuses writing zip inside saves folder");
+        bool refusedSub = false;
+        string forbiddenSub = Path.Combine(expRoot, "saves", "nested-not-created");
+        try { DiagnosticLogExport.Export(expRoot, Path.Combine(forbiddenSub, "bad.zip")); }
+        catch (InvalidOperationException) { refusedSub = true; }
+        Check(refusedSub && !Directory.Exists(forbiddenSub), "DiagnosticLogExport refuses writing zip into non-existent subdirectory inside saves folder");
+
+        // Export still works cleanly when install.json is missing.
+        string bareRoot = Path.Combine(root, "bare-root");
+        WriteRel(bareRoot, "reports/installer.log", "preflight failed before install\n");
+        string bareZip = Path.Combine(root, "bare-logs.zip");
+        var bareResult = DiagnosticLogExport.Export(bareRoot, bareZip);
+        Check(File.Exists(bareResult.ZipPath), "DiagnosticLogExport works without install.json");
+        using (var za = System.IO.Compression.ZipFile.OpenRead(bareResult.ZipPath))
+        using (var sr = new StreamReader(za.GetEntry("summary.json").Open()))
+            Check(sr.ReadToEnd().Contains("install.json missing") && za.GetEntry("launcher/installer.log") != null,
+                "export without install.json still includes installer.log and records installError");
     }
 }

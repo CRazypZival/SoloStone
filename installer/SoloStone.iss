@@ -99,7 +99,7 @@ function GetRoot(Param: String): String;
 begin
   Result := ExtractFileDir(ExpandConstant('{app}'));
 end;
-// Exit codes come from SoloStone.exe's Program.Main (3 busy, 4 occupied, 5 unreadable folder, 10 in-place upgrade, anything else = unsafe).
+// Exit codes come from SoloStone.exe's Program.Main (3 busy, 4 occupied, 5 unreadable folder, 10 in-place upgrade, 11 SoloStone open, anything else = unsafe).
 // Uninstall also reads 6 = firewall prompt cancelled.
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var Code: Integer;
@@ -113,6 +113,8 @@ begin
     Result := 'This installation folder is unsafe. See the installer log and resolve the reported problem before trying again.'
   else if Code = 10 then
     UpgradeMode := True
+  else if Code = 11 then
+    Result := 'SoloStone is open. Close SoloStone (and Hearthstone if running), then run setup again.'
   else if Code <> 0 then
     if Code = 3 then
       Result := 'SoloStone is finishing an update. Wait for its window to close, then run setup again.'

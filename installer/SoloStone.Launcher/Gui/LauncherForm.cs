@@ -43,6 +43,7 @@ namespace SoloStone
         readonly Button play = Ui.Button("launcher.play", Texts.Play), rollback = Ui.Button("launcher.rollback", Texts.RollBack), returnToStable = Ui.Button("launcher.return-stable", Texts.RollBack), restore = Ui.Button("launcher.restore-backup", Texts.RestoreBackup),
             installFromFile = Ui.Button("launcher.install-file", Texts.InstallFromFile),
             backupSaves = Ui.Button("launcher.backup-saves", Texts.BackUpSaves), restoreSaves = Ui.Button("launcher.restore-saves", Texts.RestoreSaves),
+            exportLogs = Ui.Button("launcher.export-logs", Texts.ExportLogs),
             steamDeck = Ui.Button("launcher.steam-deck", Texts.SteamDeck),
             upgradeClient = Ui.Button("launcher.upgrade-client", Texts.UpgradeClient), deleteClientBackup = Ui.Button("launcher.delete-backup", Texts.DeleteClientBackup),
             firewall = Ui.Button("launcher.firewall", Texts.FixFirewall), uninstall = Ui.Button("launcher.uninstall", Texts.Uninstall);
@@ -104,7 +105,7 @@ namespace SoloStone
             footer.FlowDirection = FlowDirection.LeftToRight; footer.Padding = new Padding(16, 10, 16, 10);
             var footerDivider = new Panel { Name = "launcher.footer-divider", Dock = DockStyle.Bottom, Height = 1, BackColor = SystemColors.ControlLight };
             stack.Controls.AddRange(new Control[] { headline, tested, yours, release, detail, accept, play, update, bar, updateButtons, updateTools, notice, restore, protection, changeProtection, upgradeRow, upgradeStatus, upgradeAccept, upgradeButtons, uninstall, uninstallText, deleteSaves, uninstallButtons, fanNotice });
-            foreach (var button in new[] { backupSaves, restoreSaves, upgradeClient, steamDeck, returnToStable, rollback, deleteClientBackup, firewall }) footer.Controls.Add(button);
+            foreach (var button in new[] { backupSaves, restoreSaves, exportLogs, upgradeClient, steamDeck, returnToStable, rollback, deleteClientBackup, firewall }) footer.Controls.Add(button);
             stack.Dock = DockStyle.Fill; Controls.Add(stack); Controls.Add(footerDivider); Controls.Add(footer); Controls.Add(freeNotice); Controls.Add(header);
             AcceptButton = play;
             retryTimer.Tick += (s, e) => {
@@ -131,7 +132,7 @@ namespace SoloStone
         void Background(Action work) {
             Task.Run(() => {
                 try { work(); }
-                catch (Exception e) { string message = Messages.Friendly(e); Ui.Post(this, () => { model.Failure(message); model.Ready(); Render(); }); }
+                catch (Exception e) { string message = Messages.Friendly(e); Ui.Post(this, () => { model.Failure(message); if (!model.Installed) model.NotInstalled(); else model.Ready(); Render(); }); }
             });
         }
         void Wire() {
@@ -194,6 +195,18 @@ namespace SoloStone
                         Texts.RestoreSavesTitle, MessageBoxButtons.OKCancel, MessageBoxIcon.Warning, MessageBoxDefaultButton.Button2) != DialogResult.OK) return;
                     model.Busy(Texts.RestoringSaves); Render();
                     Background(() => runner.RestoreSavesFromFile(dialog.FileName));
+                }
+            };
+            exportLogs.Click += (s, e) => {
+                if (!model.CanExportLogs) return;
+                using (var dialog = new SaveFileDialog {
+                    Title = Texts.ExportLogsTitle, Filter = "SoloStone diagnostic logs (*.zip)|*.zip", DefaultExt = "zip",
+                    AddExtension = true, OverwritePrompt = true, FileName = Texts.DefaultLogsFileName()
+                }) {
+                    if (dialog.ShowDialog(this) != DialogResult.OK || string.IsNullOrWhiteSpace(dialog.FileName)) return;
+                    string chosen = dialog.FileName;
+                    model.Busy("Exporting diagnostic logs…"); Render();
+                    Background(() => runner.ExportLogsToFile(chosen));
                 }
             };
             steamDeck.Click += (s, e) => {
@@ -351,6 +364,7 @@ namespace SoloStone
                 restore.Text = model.RestoreBackupButtonText; restore.Visible = model.OffersBackup; restore.Enabled = model.CanRestoreBackup && free;
                 backupSaves.Visible = installed && free; backupSaves.Enabled = model.CanBackupSaves && free;
                 restoreSaves.Visible = installed && free; restoreSaves.Enabled = model.CanRestoreSaves && free;
+                exportLogs.Visible = free && (installed || model.Phase == LauncherPhase.NotInstalled); exportLogs.Enabled = model.CanExportLogs && free;
                 steamDeck.Visible = installed && free; steamDeck.Enabled = model.CanDeploySteamDeck && free;
                 protection.Visible = changeProtection.Visible = installed && free;
                 protection.SetText(model.Report?.ProtectionProblem ?? (model.AppContainer

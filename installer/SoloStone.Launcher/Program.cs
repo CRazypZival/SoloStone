@@ -62,6 +62,11 @@ namespace SoloStone
             Safety.NoLinks(o.Root);
             if(o.Command=="preflight" || o.Command=="preflight-uninstall") {
                 if(o.App==null) throw new InvalidOperationException("Preflight requires the actual --app destination.");
+                if(o.Command=="preflight" && o.AllowUpgrade && !string.IsNullOrEmpty(o.Version)
+                    && File.Exists(Path.Combine(o.Root,"install.json")) && WindowsHost.RunningAppLauncher(o.App)) {
+                    InstallerLog.Write(o.Root,"preflight failed: SoloStone is currently open. Close SoloStone and try again.");
+                    return 11;
+                }
                 // Setup's temporary launcher can finish an update a kill cut short. It runs outside the app folder, so it needs no helper.
                 var pending=new UpdateEngine(o.Root,new WindowsUpdateHost(o.Root),progress);
                 if(o.Command=="preflight" || pending.Journal?.ClientSwap!=null)
@@ -71,6 +76,11 @@ namespace SoloStone
                     });
                 if(o.Command=="preflight" && o.AllowUpgrade && !string.IsNullOrEmpty(o.Version) && Installer.CanUpgradeInPlace(o.Root,o.App,o.Version,WindowsHost.RegisteredFolders())) return 10;
                 Installer.Preflight(o.Root,o.App,WindowsHost.RegisteredFolders(),o.Command=="preflight-uninstall"); return 0;
+            }
+            if(o.Command=="export-logs") {
+                string target=o.OutFolder??Path.Combine(o.Root,"reports",Texts.DefaultLogsFileName());
+                var exported=DiagnosticLogExport.Export(o.Root,target);
+                progress(exported.Message); return 0;
             }
             if(o.Command=="check-payload") return CheckPayload(o,o.App??bundle,progress);
             if(o.Command=="check-release") {
@@ -96,6 +106,8 @@ namespace SoloStone
                 }
                 // Uninstall can discard a release update, but needs the install record to finish a save restore.
                 if(o.Command=="uninstall" && engine.RestorePending) engine.FinishRestore();
+                if(o.Command=="install-staged" && WindowsHost.RunningAppLauncher(Path.Combine(o.Root,"app")))
+                    throw new InvalidOperationException("SoloStone is open. Close SoloStone and try again.");
                 // Status only reads. Setup has no journal.
                 if(o.Sandbox==null && o.Command!="setup" && (o.Command!="uninstall" || engine.Journal?.ClientSwap!=null) && o.Command!="status" && o.Command!="settings") {
                     // A helper now owns the journal and is waiting for this process to exit. Going on would race it.
@@ -283,6 +295,8 @@ namespace SoloStone
             string appDir=Path.Combine(o.Root,"app");
             if(host.RunningFrom(appDir))
                 throw new InvalidOperationException("Run the new SoloStone setup file to upgrade in place.");
+            if(WindowsHost.RunningAppLauncher(appDir))
+                throw new InvalidOperationException("SoloStone is open. Close SoloStone and try again.");
             string fromDir=Safety.Canonical(bundle);
             var info=ReleaseInfo.TryRead(fromDir);
             if(info==null) throw new InvalidOperationException("The installer files are damaged or incomplete.");
@@ -295,11 +309,13 @@ namespace SoloStone
                     throw new InvalidOperationException(verdict.Message);
                 o.AcceptWarning=true;
             }
-            engine.FinishRestore();
-            progress("Updating SoloStone from "+record.ReleaseVersion+" to "+info.Version+"…");
-            engine.StageFromDirectory(fromDir,new LatestRelease { Version=info.Version, SaveSchema=info.SaveSchema });
-            var res=engine.FinishSwap(info.Version);
-            progress(res.Message);
+            Action<string> logged=line=>{ InstallerLog.Write(o.Root,line); progress(line); };
+            var loggedEngine=new UpdateEngine(o.Root,host,logged);
+            loggedEngine.FinishRestore();
+            logged("Updating SoloStone from "+record.ReleaseVersion+" to "+info.Version+"…");
+            loggedEngine.StageFromDirectory(fromDir,new LatestRelease { Version=info.Version, SaveSchema=info.SaveSchema });
+            var res=loggedEngine.FinishSwap(info.Version);
+            logged(res.Message);
             if(res.Outcome!=UpdateOutcome.Swapped) return 1;
             if(!o.NoLaunch && !o.Quiet) o.StartAppAfter=true;
             return 0;
@@ -359,7 +375,7 @@ namespace SoloStone
             }
             running=true;
             try { Result=await Task.Run(()=>Program.Execute(options,Progress)); }
-            catch(Exception e) { status.Text=Program.Friendly(e); Result=1; }
+            catch(Exception e) { string msg=Program.Friendly(e); InstallerLog.Write(options.Root,options.Command+" failed: "+msg); status.Text=msg; Result=1; }
             finally { running=false; bar.Style=ProgressBarStyle.Continuous; bar.Value=Result==0?100:0; close.Enabled=true; close.Focus(); }
             // A helper or in-place upgrade that finished opens the launcher; one that failed stays, because nothing else can say why.
             if((helper || options.Command=="install-staged") && Result==0) Close();
